@@ -1,4 +1,5 @@
 import os
+import re
 import random
 import smtplib
 import importlib.util
@@ -76,6 +77,85 @@ class DiceRoll(db.Model):
     created_at = db.Column(db.String(25), default=now_str)
 
 
+class GameConfig(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    w1 = db.Column(db.Integer, default=10)
+    w2 = db.Column(db.Integer, default=10)
+    w3 = db.Column(db.Integer, default=10)
+    w4 = db.Column(db.Integer, default=10)
+    w5 = db.Column(db.Integer, default=10)
+    w6 = db.Column(db.Integer, default=10)
+    queue_enabled = db.Column(db.Boolean, default=False)
+    queue_raw = db.Column(db.Text, default="")
+    queue_index = db.Column(db.Integer, default=0)
+    target_total_enabled = db.Column(db.Boolean, default=False)
+    target_total_value = db.Column(db.Integer, default=10)
+
+
+def parse_queue_items(raw_text):
+    items = []
+    for part in re.split(r"[,\n;]+", raw_text or ""):
+        digits = [int(ch) for ch in re.findall(r"[1-6]", part)]
+        if len(digits) >= 3:
+            items.append((digits[0], digits[1], digits[2]))
+    return items
+
+
+def dice_for_target_total(target):
+    target = max(3, min(18, int(target)))
+    combos = []
+    for a in range(1, 7):
+        for b in range(1, 7):
+            for c in range(1, 7):
+                if a + b + c == target:
+                    combos.append((a, b, c))
+    return random.choice(combos) if combos else (3, 3, 4)
+
+
+def get_or_create_config():
+    cfg = db.session.get(GameConfig, 1)
+    if not cfg:
+        cfg = GameConfig(id=1)
+        db.session.add(cfg)
+        db.session.commit()
+    return cfg
+
+
+def pick_dice_values():
+    cfg = get_or_create_config()
+
+    if cfg.target_total_enabled:
+        d1, d2, d3 = dice_for_target_total(cfg.target_total_value)
+        cfg.target_total_enabled = False
+        db.session.commit()
+        return d1, d2, d3
+
+    if cfg.queue_enabled:
+        seq = parse_queue_items(cfg.queue_raw)
+        if seq and cfg.queue_index < len(seq):
+            d1, d2, d3 = seq[cfg.queue_index]
+            cfg.queue_index += 1
+            if cfg.queue_index >= len(seq):
+                cfg.queue_enabled = False
+            db.session.commit()
+            return d1, d2, d3
+
+    weights = [
+        max(0, int(cfg.w1 or 0)),
+        max(0, int(cfg.w2 or 0)),
+        max(0, int(cfg.w3 or 0)),
+        max(0, int(cfg.w4 or 0)),
+        max(0, int(cfg.w5 or 0)),
+        max(0, int(cfg.w6 or 0)),
+    ]
+    if sum(weights) <= 0:
+        weights = [1, 1, 1, 1, 1, 1]
+
+    faces = [1, 2, 3, 4, 5, 6]
+    d1, d2, d3 = random.choices(faces, weights=weights, k=3)
+    return d1, d2, d3
+
+
 def send_otp_email(to_email, code):
     if not (SMTP_USER and SMTP_PASS):
         return False
@@ -94,6 +174,7 @@ def send_otp_email(to_email, code):
 def init_db():
     with app.app_context():
         db.create_all()
+        get_or_create_config()
         admin = User.query.filter_by(email="admin@local.admin").first()
         if not admin:
             admin = User(
@@ -153,7 +234,7 @@ BASE_HTML = """
     min-height: 100vh;
     padding: 18px;
   }
-  .box { max-width: 960px; margin: 0 auto; }
+  .box { max-width: 980px; margin: 0 auto; }
   header {
     display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
     background: rgba(30, 41, 59, 0.85);
@@ -174,11 +255,11 @@ BASE_HTML = """
     margin-bottom: 20px;
     box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
   }
-  input {
+  input, textarea {
     width: 100%; padding: 11px 14px; border-radius: 10px;
     border: 1px solid #475569; background: #0f172a; color: #fff; margin: 6px 0 14px;
   }
-  input:focus { outline: none; border-color: #fbbf24; }
+  input:focus, textarea:focus { outline: none; border-color: #fbbf24; }
   label { font-size: 13px; color: #cbd5e1; font-weight: 600; }
   button {
     padding: 12px 22px; border: none; border-radius: 12px;
@@ -199,8 +280,9 @@ BASE_HTML = """
   table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   th, td { padding: 10px 8px; border-bottom: 1px solid #334155; text-align: left; }
   th { color: #94a3b8; font-weight: 700; }
+  .grid-6 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  @media (max-width: 640px) { .grid-6 { grid-template-columns: repeat(3, 1fr); } }
 
-  /* BAN CHOI 3D CASINO */
   .felt-table {
     background: radial-gradient(circle at center, #065f46 0%, #022c22 100%);
     border: 6px solid #78350f;
@@ -211,54 +293,27 @@ BASE_HTML = """
     position: relative;
   }
   .stage-3d {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: 36px;
-    margin: 34px 0 38px;
-    perspective: 900px;
-    flex-wrap: wrap;
+    display: flex; justify-content: center; align-items: center; gap: 36px;
+    margin: 34px 0 38px; perspective: 900px; flex-wrap: wrap;
   }
-  .die-wrap {
-    width: 86px;
-    height: 86px;
-    position: relative;
-  }
+  .die-wrap { width: 86px; height: 86px; position: relative; }
   .die-shadow {
-    position: absolute;
-    bottom: -18px;
-    left: 10%;
-    width: 80%;
-    height: 16px;
-    background: rgba(0, 0, 0, 0.55);
-    border-radius: 50%;
-    filter: blur(5px);
+    position: absolute; bottom: -18px; left: 10%; width: 80%; height: 16px;
+    background: rgba(0, 0, 0, 0.55); border-radius: 50%; filter: blur(5px);
     transition: transform 0.3s, opacity 0.3s;
   }
-  .die-wrap.rolling .die-shadow {
-    transform: scale(1.25);
-    opacity: 0.35;
-  }
+  .die-wrap.rolling .die-shadow { transform: scale(1.25); opacity: 0.35; }
   .cube {
-    width: 100%;
-    height: 100%;
-    position: relative;
-    transform-style: preserve-3d;
+    width: 100%; height: 100%; position: relative; transform-style: preserve-3d;
     transition: transform 1.15s cubic-bezier(0.18, 0.89, 0.32, 1.15);
   }
   .face {
-    position: absolute;
-    width: 86px;
-    height: 86px;
+    position: absolute; width: 86px; height: 86px;
     background: linear-gradient(145deg, #ffffff 0%, #e2e8f0 100%);
-    border: 2px solid #cbd5e1;
-    border-radius: 16px;
+    border: 2px solid #cbd5e1; border-radius: 16px;
     box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.14);
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    grid-template-rows: repeat(3, 1fr);
-    padding: 12px;
-    backface-visibility: visible;
+    display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
+    padding: 12px; backface-visibility: visible;
   }
   .face-1 { transform: rotateY(0deg) translateZ(43px); }
   .face-6 { transform: rotateY(180deg) translateZ(43px); }
@@ -268,29 +323,17 @@ BASE_HTML = """
   .face-4 { transform: rotateX(-90deg) translateZ(43px); }
 
   .pip {
-    width: 15px;
-    height: 15px;
-    border-radius: 50%;
+    width: 15px; height: 15px; border-radius: 50%;
     background: radial-gradient(circle at 30% 30%, #334155, #0f172a);
     box-shadow: inset 0 2px 3px rgba(0,0,0,0.6), 0 1px 1px rgba(255,255,255,0.8);
-    align-self: center;
-    justify-self: center;
+    align-self: center; justify-self: center;
   }
-  .pip.red {
-    background: radial-gradient(circle at 30% 30%, #ef4444, #991b1b);
-  }
-  .face-1 .pip {
-    width: 24px;
-    height: 24px;
-  }
+  .pip.red { background: radial-gradient(circle at 30% 30%, #ef4444, #991b1b); }
+  .face-1 .pip { width: 24px; height: 24px; }
   .score-badge {
-    display: inline-block;
-    background: rgba(15, 23, 42, 0.75);
-    border: 1px solid rgba(251, 191, 36, 0.45);
-    padding: 10px 24px;
-    border-radius: 999px;
-    font-size: 20px;
-    margin-bottom: 20px;
+    display: inline-block; background: rgba(15, 23, 42, 0.75);
+    border: 1px solid rgba(251, 191, 36, 0.45); padding: 10px 24px;
+    border-radius: 999px; font-size: 20px; margin-bottom: 20px;
   }
   .score-badge b { color: #fbbf24; font-size: 26px; }
 </style>
@@ -456,9 +499,7 @@ def logout():
 @login_required
 def api_roll():
     user = current_user()
-    d1 = random.randint(1, 6)
-    d2 = random.randint(1, 6)
-    d3 = random.randint(1, 6)
+    d1, d2, d3 = pick_dice_values()
     total = d1 + d2 + d3
     row = DiceRoll(user_id=user.id, d1=d1, d2=d2, d3=d3, total=total)
     db.session.add(row)
@@ -711,9 +752,45 @@ def index():
     return render_template_string(BASE_HTML, content=body, user=user)
 
 
-@app.route("/admin")
+@app.route("/admin", methods=["GET", "POST"])
 @admin_required
 def admin():
+    cfg = get_or_create_config()
+
+    if request.method == "POST":
+        action = request.form.get("action", "save_config")
+        if action == "reset_queue":
+            cfg.queue_index = 0
+            cfg.queue_enabled = True
+            db.session.commit()
+            flash("Đã đặt lại vị trí cầu về lượt đầu tiên và bật cầu!", "success")
+            return redirect(url_for("admin"))
+
+        try:
+            cfg.w1 = max(0, int(request.form.get("w1", 10)))
+            cfg.w2 = max(0, int(request.form.get("w2", 10)))
+            cfg.w3 = max(0, int(request.form.get("w3", 10)))
+            cfg.w4 = max(0, int(request.form.get("w4", 10)))
+            cfg.w5 = max(0, int(request.form.get("w5", 10)))
+            cfg.w6 = max(0, int(request.form.get("w6", 10)))
+            cfg.target_total_value = max(3, min(18, int(request.form.get("target_total_value", 10))))
+        except ValueError:
+            flash("Trọng số và tổng điểm phải là số nguyên!", "error")
+            return redirect(url_for("admin"))
+
+        cfg.target_total_enabled = request.form.get("target_total_enabled") == "1"
+
+        new_raw = request.form.get("queue_raw", "").strip()
+        if new_raw != (cfg.queue_raw or "").strip():
+            cfg.queue_raw = new_raw
+            cfg.queue_index = 0
+
+        cfg.queue_enabled = request.form.get("queue_enabled") == "1"
+        db.session.commit()
+        flash("Đã lưu cấu hình tỷ lệ, tổng điểm và cầu sắp xếp!", "success")
+        return redirect(url_for("admin"))
+
+    seq = parse_queue_items(cfg.queue_raw)
     users = User.query.order_by(User.id.desc()).all()
     rolls = DiceRoll.query.order_by(DiceRoll.id.desc()).limit(50).all()
 
@@ -724,6 +801,48 @@ def admin():
 
     body = render_template_string(
         """
+        <div class="card">
+          <h2 style="margin-bottom:12px;">Cấu hình tổng điểm, tỷ lệ & cầu sắp xếp</h2>
+          <form method="POST">
+            <input type="hidden" name="action" value="save_config">
+
+            <div style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid #334155;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:8px;">
+                <input type="checkbox" name="target_total_enabled" value="1" {% if cfg.target_total_enabled %}checked{% endif %} style="width:auto;margin:0;">
+                <span><b>Đặt tổng điểm cho lượt tung tiếp theo</b> (tự tắt sau 1 lượt ra đúng tổng)</span>
+              </label>
+              <label>Tổng điểm mong muốn (từ 3 đến 18)</label>
+              <input type="number" name="target_total_value" min="3" max="18" value="{{ cfg.target_total_value }}" style="max-width:200px;">
+            </div>
+
+            <p style="color:#94a3b8;font-size:13px;margin-bottom:10px;">
+              <b>Tỷ lệ trọng số từng mặt (1 – 6):</b> Mặc định mỗi mặt là 10 (đều nhau). Số càng lớn thì mặt đó càng dễ ra.
+            </p>
+            <div class="grid-6">
+              <div><label>Mặt 1</label><input type="number" name="w1" min="0" value="{{ cfg.w1 }}"></div>
+              <div><label>Mặt 2</label><input type="number" name="w2" min="0" value="{{ cfg.w2 }}"></div>
+              <div><label>Mặt 3</label><input type="number" name="w3" min="0" value="{{ cfg.w3 }}"></div>
+              <div><label>Mặt 4</label><input type="number" name="w4" min="0" value="{{ cfg.w4 }}"></div>
+              <div><label>Mặt 5</label><input type="number" name="w5" min="0" value="{{ cfg.w5 }}"></div>
+              <div><label>Mặt 6</label><input type="number" name="w6" min="0" value="{{ cfg.w6 }}"></div>
+            </div>
+
+            <div style="margin-top:10px;padding-top:14px;border-top:1px solid #334155;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:8px;">
+                <input type="checkbox" name="queue_enabled" value="1" {% if cfg.queue_enabled %}checked{% endif %} style="width:auto;margin:0;">
+                <span>Bật cầu sắp xếp theo từng bộ 3 số (đã chạy {{ cfg.queue_index }} / {{ seq|length }} lượt cầu)</span>
+              </label>
+              <label>Danh sách bộ 3 số theo thứ tự (ví dụ: 1-2-3, 6-6-6, 4-5-6 hoặc 123, 666)</label>
+              <textarea name="queue_raw" rows="3" placeholder="1-2-3, 6-6-6, 3-4-5">{{ cfg.queue_raw or '' }}</textarea>
+            </div>
+
+            <div style="display:flex;gap:12px;flex-wrap:wrap;">
+              <button type="submit">Lưu cấu hình</button>
+              <button type="submit" name="action" value="reset_queue" class="btn-sound">Chạy lại cầu từ đầu</button>
+            </div>
+          </form>
+        </div>
+
         <div class="card">
           <h2 style="margin-bottom:12px;">Danh sách tài khoản đã lưu ({{ users|length }})</h2>
           <table>
@@ -760,6 +879,8 @@ def admin():
           </table>
         </div>
         """,
+        cfg=cfg,
+        seq=seq,
         users=users,
         user_rows=user_rows,
         rolls=rolls,

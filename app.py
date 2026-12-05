@@ -5,7 +5,7 @@ import importlib.util
 from email.message import EmailMessage
 from datetime import datetime, timezone, timedelta
 from functools import wraps
-from flask import Flask, request, redirect, url_for, session, render_template_string, flash
+from flask import Flask, request, redirect, url_for, session, render_template_string, flash, jsonify
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy.engine.url import make_url
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -14,7 +14,6 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dice3-gmail-secret-2026")
 ADMIN_DEFAULT_PASS = os.environ.get("ADMIN_DEFAULT_PASS", "123456")
 
-# Cấu hình gửi OTP qua Gmail SMTP (tùy chọn)
 SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com").strip()
 SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
 SMTP_USER = os.environ.get("SMTP_USER", "").strip()
@@ -145,42 +144,170 @@ BASE_HTML = """
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>3 Xuc Xac - Dang Nhap Gmail</title>
+<title>3 Xuc Xac 3D</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
-  body { background: #0f172a; color: #f1f5f9; padding: 20px; }
-  .box { max-width: 920px; margin: 0 auto; }
-  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; background: #1e293b; padding: 14px 18px; border-radius: 12px; margin-bottom: 18px; }
-  a { color: #38bdf8; text-decoration: none; font-weight: 600; }
-  nav { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 20px; margin-bottom: 18px; }
-  input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; margin: 6px 0 14px; }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+  body {
+    background: radial-gradient(circle at top, #1e293b 0%, #090d16 100%);
+    color: #f8fafc;
+    min-height: 100vh;
+    padding: 18px;
+  }
+  .box { max-width: 960px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    background: rgba(30, 41, 59, 0.85);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 14px 20px; border-radius: 16px; margin-bottom: 20px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);
+  }
+  .brand { font-size: 18px; font-weight: 800; letter-spacing: 0.5px; color: #fbbf24; text-shadow: 0 2px 10px rgba(251, 191, 36, 0.3); }
+  a { color: #38bdf8; text-decoration: none; font-weight: 600; transition: 0.2s; }
+  a:hover { color: #7dd3fc; }
+  nav { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+  .card {
+    background: rgba(30, 41, 59, 0.8);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 18px;
+    padding: 22px;
+    margin-bottom: 20px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  input {
+    width: 100%; padding: 11px 14px; border-radius: 10px;
+    border: 1px solid #475569; background: #0f172a; color: #fff; margin: 6px 0 14px;
+  }
+  input:focus { outline: none; border-color: #fbbf24; }
   label { font-size: 13px; color: #cbd5e1; font-weight: 600; }
-  button { padding: 11px 16px; border: none; border-radius: 8px; background: #2563eb; color: #fff; font-weight: 700; cursor: pointer; }
-  button:hover { background: #1d4ed8; }
-  .btn-sec { background: #334155; }
-  .dice-row { display: flex; gap: 16px; justify-content: center; margin: 22px 0; }
-  .die { width: 78px; height: 78px; background: #f8fafc; color: #0f172a; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 36px; font-weight: 900; box-shadow: 0 6px 18px rgba(0,0,0,0.35); }
-  .flash { padding: 11px 14px; border-radius: 8px; margin-bottom: 14px; font-weight: 600; }
-  .flash-success { background: #14532d; color: #bbf7d0; }
-  .flash-error { background: #7f1d1d; color: #fecaca; }
+  button {
+    padding: 12px 22px; border: none; border-radius: 12px;
+    background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+    color: #0f172a; font-weight: 800; cursor: pointer;
+    box-shadow: 0 6px 20px rgba(245, 158, 11, 0.35);
+    transition: transform 0.15s, box-shadow 0.15s, opacity 0.2s;
+  }
+  button:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(245, 158, 11, 0.5); }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
+  .btn-sound {
+    background: #334155; color: #f8fafc; box-shadow: none; padding: 8px 14px; font-size: 13px; border-radius: 10px;
+  }
+  .flash { padding: 12px 16px; border-radius: 12px; margin-bottom: 16px; font-weight: 600; }
+  .flash-success { background: #14532d; color: #bbf7d0; border: 1px solid #22c55e; }
+  .flash-error { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; }
   table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-  th, td { padding: 9px 8px; border-bottom: 1px solid #334155; text-align: left; }
+  th, td { padding: 10px 8px; border-bottom: 1px solid #334155; text-align: left; }
+  th { color: #94a3b8; font-weight: 700; }
+
+  /* BAN CHOI 3D CASINO */
+  .felt-table {
+    background: radial-gradient(circle at center, #065f46 0%, #022c22 100%);
+    border: 6px solid #78350f;
+    box-shadow: inset 0 0 50px rgba(0,0,0,0.65), 0 16px 35px rgba(0,0,0,0.5);
+    border-radius: 26px;
+    padding: 28px 18px;
+    text-align: center;
+    position: relative;
+  }
+  .stage-3d {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 36px;
+    margin: 34px 0 38px;
+    perspective: 900px;
+    flex-wrap: wrap;
+  }
+  .die-wrap {
+    width: 86px;
+    height: 86px;
+    position: relative;
+  }
+  .die-shadow {
+    position: absolute;
+    bottom: -18px;
+    left: 10%;
+    width: 80%;
+    height: 16px;
+    background: rgba(0, 0, 0, 0.55);
+    border-radius: 50%;
+    filter: blur(5px);
+    transition: transform 0.3s, opacity 0.3s;
+  }
+  .die-wrap.rolling .die-shadow {
+    transform: scale(1.25);
+    opacity: 0.35;
+  }
+  .cube {
+    width: 100%;
+    height: 100%;
+    position: relative;
+    transform-style: preserve-3d;
+    transition: transform 1.15s cubic-bezier(0.18, 0.89, 0.32, 1.15);
+  }
+  .face {
+    position: absolute;
+    width: 86px;
+    height: 86px;
+    background: linear-gradient(145deg, #ffffff 0%, #e2e8f0 100%);
+    border: 2px solid #cbd5e1;
+    border-radius: 16px;
+    box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.14);
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    padding: 12px;
+    backface-visibility: visible;
+  }
+  .face-1 { transform: rotateY(0deg) translateZ(43px); }
+  .face-6 { transform: rotateY(180deg) translateZ(43px); }
+  .face-2 { transform: rotateY(90deg) translateZ(43px); }
+  .face-5 { transform: rotateY(-90deg) translateZ(43px); }
+  .face-3 { transform: rotateX(90deg) translateZ(43px); }
+  .face-4 { transform: rotateX(-90deg) translateZ(43px); }
+
+  .pip {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 30% 30%, #334155, #0f172a);
+    box-shadow: inset 0 2px 3px rgba(0,0,0,0.6), 0 1px 1px rgba(255,255,255,0.8);
+    align-self: center;
+    justify-self: center;
+  }
+  .pip.red {
+    background: radial-gradient(circle at 30% 30%, #ef4444, #991b1b);
+  }
+  .face-1 .pip {
+    width: 24px;
+    height: 24px;
+  }
+  .score-badge {
+    display: inline-block;
+    background: rgba(15, 23, 42, 0.75);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    padding: 10px 24px;
+    border-radius: 999px;
+    font-size: 20px;
+    margin-bottom: 20px;
+  }
+  .score-badge b { color: #fbbf24; font-size: 26px; }
 </style>
 </head>
 <body>
 <div class="box">
   <header>
-    <div><b>3 QUAN XUC XAC (1 - 6)</b></div>
+    <div class="brand">🎲 3 QUÂN XÚC XẮC 3D</div>
     <nav>
-      <a href="/">Tung xuc xac</a>
+      <a href="/">Bàn tung</a>
       {% if user %}
-        <span>{{ user.email }}</span>
-        {% if user.is_admin %}<a href="/admin">Admin</a>{% endif %}
-        <a href="/logout">Dang xuat</a>
+        <span style="color:#cbd5e1;">{{ user.email }}</span>
+        {% if user.is_admin %}<a href="/admin" style="color:#fbbf24;">Admin</a>{% endif %}
+        <a href="/logout">Đăng xuất</a>
       {% else %}
-        <a href="/login">Dang nhap</a>
-        <a href="/register">Dang ky Gmail</a>
+        <a href="/login">Đăng nhập</a>
+        <a href="/register">Đăng ký Gmail</a>
       {% endif %}
     </nav>
   </header>
@@ -236,14 +363,14 @@ def register():
 
     body = """
     <div class="card" style="max-width:440px;margin:0 auto;">
-      <h2>Dang ky bang Gmail that</h2>
-      <p style="color:#94a3b8;font-size:13px;margin:6px 0 14px;">Nhap Gmail cua ban de nhan ma OTP xac thuc va dat mat khau rieng cho web.</p>
+      <h2>Đăng ký bằng Gmail thật</h2>
+      <p style="color:#94a3b8;font-size:13px;margin:6px 0 14px;">Nhập Gmail của bạn để nhận mã OTP xác thực và đặt mật khẩu riêng cho web.</p>
       <form method="POST">
-        <label>Dia chi Gmail</label>
+        <label>Địa chỉ Gmail</label>
         <input type="email" name="email" placeholder="tenban@gmail.com" required>
-        <label>Mat khau (tu 6 ky tu)</label>
+        <label>Mật khẩu (từ 6 ký tự)</label>
         <input type="password" name="password" minlength="6" required>
-        <button type="submit" style="width:100%;">Gui ma OTP xac thuc</button>
+        <button type="submit" style="width:100%;">Gửi mã OTP xác thực</button>
       </form>
     </div>
     """
@@ -269,13 +396,13 @@ def verify_otp():
     body = render_template_string(
         """
         <div class="card" style="max-width:420px;margin:0 auto;">
-          <h2>Xac thuc ma OTP</h2>
+          <h2>Xác thực mã OTP</h2>
           <p style="color:#94a3b8;font-size:13px;margin:6px 0 14px;">Gmail: <b>{{ email }}</b></p>
           <form method="POST">
             <input type="hidden" name="email" value="{{ email }}">
-            <label>Ma OTP 6 so</label>
+            <label>Mã OTP 6 số</label>
             <input type="text" name="otp" maxlength="6" placeholder="123456" required>
-            <button type="submit" style="width:100%;">Xac nhan tai khoan</button>
+            <button type="submit" style="width:100%;">Xác nhận tài khoản</button>
           </form>
         </div>
         """,
@@ -305,14 +432,14 @@ def login():
 
     body = """
     <div class="card" style="max-width:420px;margin:0 auto;">
-      <h2>Dang nhap</h2>
-      <p style="color:#94a3b8;font-size:13px;margin:6px 0 14px;">Dien day du tai khoan (Gmail hoac admin@local.admin) va mat khau chinh xac.</p>
+      <h2>Đăng nhập</h2>
+      <p style="color:#94a3b8;font-size:13px;margin:6px 0 14px;">Điền đầy đủ tài khoản (Gmail) và mật khẩu chính xác để vào bàn.</p>
       <form method="POST">
-        <label>Tai khoan (Gmail)</label>
+        <label>Tài khoản (Gmail)</label>
         <input type="text" name="account" placeholder="tenban@gmail.com" required>
-        <label>Mat khau</label>
+        <label>Mật khẩu</label>
         <input type="password" name="password" required>
-        <button type="submit" style="width:100%;">Dang nhap</button>
+        <button type="submit" style="width:100%;">Đăng nhập</button>
       </form>
     </div>
     """
@@ -325,62 +452,259 @@ def logout():
     return redirect(url_for("login"))
 
 
-@app.route("/", methods=["GET", "POST"])
+@app.route("/api/roll", methods=["POST"])
+@login_required
+def api_roll():
+    user = current_user()
+    d1 = random.randint(1, 6)
+    d2 = random.randint(1, 6)
+    d3 = random.randint(1, 6)
+    total = d1 + d2 + d3
+    row = DiceRoll(user_id=user.id, d1=d1, d2=d2, d3=d3, total=total)
+    db.session.add(row)
+    db.session.commit()
+    return jsonify({
+        "ok": True,
+        "id": row.id,
+        "d1": d1,
+        "d2": d2,
+        "d3": d3,
+        "total": total,
+        "created_at": row.created_at,
+    })
+
+
+@app.route("/")
 @login_required
 def index():
     user = current_user()
     latest = DiceRoll.query.filter_by(user_id=user.id).order_by(DiceRoll.id.desc()).first()
-
-    if request.method == "POST":
-        d1 = random.randint(1, 6)
-        d2 = random.randint(1, 6)
-        d3 = random.randint(1, 6)
-        total = d1 + d2 + d3
-        latest = DiceRoll(user_id=user.id, d1=d1, d2=d2, d3=d3, total=total)
-        db.session.add(latest)
-        db.session.commit()
-        flash(f"Ket qua tung: {d1} - {d2} - {d3} (Tong: {total})", "success")
-        return redirect(url_for("index"))
-
     history = DiceRoll.query.filter_by(user_id=user.id).order_by(DiceRoll.id.desc()).limit(15).all()
-    d_vals = [latest.d1, latest.d2, latest.d3] if latest else ["?", "?", "?"]
-    total_val = latest.total if latest else 0
+    init_vals = [latest.d1, latest.d2, latest.d3] if latest else [1, 2, 3]
+    total_val = latest.total if latest else 6
 
     body = render_template_string(
         """
-        <div class="card" style="text-align:center;">
-          <h2>Tung 3 quan xuc xac (moi quan 1 - 6)</h2>
-          <div class="dice-row">
-            <div class="die">{{ d_vals[0] }}</div>
-            <div class="die">{{ d_vals[1] }}</div>
-            <div class="die">{{ d_vals[2] }}</div>
+        <div class="card felt-table">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+            <span style="font-size:13px;color:#a7f3d0;font-weight:700;">Mỗi quân 6 mặt (1 – 6)</span>
+            <button type="button" id="soundToggle" class="btn-sound">🔊 Âm thanh: BẬT</button>
           </div>
-          <p style="font-size:18px;margin-bottom:16px;">Tong diem: <b>{{ total_val }}</b></p>
-          <form method="POST">
-            <button type="submit" style="padding:13px 28px;font-size:16px;">Tung xuc xac</button>
-          </form>
+
+          <div class="stage-3d" id="stage3d"></div>
+
+          <div class="score-badge">
+            Tổng điểm: <b id="totalScore">{{ total_val }}</b>
+          </div>
+
+          <div>
+            <button type="button" id="rollBtn" style="padding:15px 38px;font-size:18px;letter-spacing:0.5px;">
+              🎲 TUNG XÚC XẮC
+            </button>
+          </div>
         </div>
 
         <div class="card">
-          <h3>Lich su tung cua ban</h3>
+          <h3 style="margin-bottom:12px;">Lịch sử tung của bạn</h3>
           <table>
-            <thead><tr><th>#</th><th>3 quan</th><th>Tong</th><th>Thoi gian</th></tr></thead>
-            <tbody>
+            <thead><tr><th>Phiên</th><th>3 quân</th><th>Tổng</th><th>Thời gian</th></tr></thead>
+            <tbody id="historyBody">
               {% for r in history %}
                 <tr>
                   <td>#{{ r.id }}</td>
                   <td><b>{{ r.d1 }} - {{ r.d2 }} - {{ r.d3 }}</b></td>
-                  <td>{{ r.total }}</td>
+                  <td><b style="color:#fbbf24;">{{ r.total }}</b></td>
                   <td>{{ r.created_at }}</td>
                 </tr>
               {% else %}
-                <tr><td colspan="4" style="color:#94a3b8;">Chua co luot tung nao</td></tr>
+                <tr id="emptyRow"><td colspan="4" style="color:#94a3b8;">Chưa có lượt tung nào</td></tr>
               {% endfor %}
             </tbody>
           </table>
         </div>
+
+        <script>
+          const INIT_DICE = {{ init_vals | tojson }};
+          let soundEnabled = true;
+          let audioCtx = null;
+          let spinCount = [0, 0, 0];
+
+          const PIP_MAP = {
+            1: [5],
+            2: [3, 7],
+            3: [3, 5, 7],
+            4: [1, 3, 7, 9],
+            5: [1, 3, 5, 7, 9],
+            6: [1, 3, 4, 6, 7, 9]
+          };
+
+          const FACE_ROTATION = {
+            1: { x: 0, y: 0 },
+            6: { x: 0, y: 180 },
+            2: { x: 0, y: -90 },
+            5: { x: 0, y: 90 },
+            3: { x: -90, y: 0 },
+            4: { x: 90, y: 0 }
+          };
+
+          function buildDiceStage() {
+            const stage = document.getElementById("stage3d");
+            stage.innerHTML = "";
+            for (let i = 0; i < 3; i++) {
+              const wrap = document.createElement("div");
+              wrap.className = "die-wrap";
+              wrap.id = "wrap-" + i;
+
+              const shadow = document.createElement("div");
+              shadow.className = "die-shadow";
+
+              const cube = document.createElement("div");
+              cube.className = "cube";
+              cube.id = "cube-" + i;
+
+              for (let f = 1; f <= 6; f++) {
+                const face = document.createElement("div");
+                face.className = "face face-" + f;
+                const activeCells = PIP_MAP[f];
+                for (let cell = 1; cell <= 9; cell++) {
+                  const slot = document.createElement("div");
+                  if (activeCells.includes(cell)) {
+                    slot.className = "pip" + ((f === 1 || f === 4) ? " red" : "");
+                  }
+                  face.appendChild(slot);
+                }
+                cube.appendChild(face);
+              }
+
+              wrap.appendChild(shadow);
+              wrap.appendChild(cube);
+              stage.appendChild(wrap);
+              setCubeFace(i, INIT_DICE[i], false);
+            }
+          }
+
+          function setCubeFace(index, value, animate = true) {
+            const cube = document.getElementById("cube-" + index);
+            const target = FACE_ROTATION[value] || { x: 0, y: 0 };
+            if (!animate) {
+              cube.style.transition = "none";
+              cube.style.transform = `rotateX(${target.x}deg) rotateY(${target.y}deg)`;
+              void cube.offsetWidth;
+              cube.style.transition = "transform 1.15s cubic-bezier(0.18, 0.89, 0.32, 1.15)";
+              return;
+            }
+            spinCount[index] += 2;
+            const extraX = spinCount[index] * 360;
+            const extraY = (spinCount[index] + (index % 2 === 0 ? 1 : -1)) * 360;
+            cube.style.transform = `rotateX(${target.x + extraX}deg) rotateY(${target.y + extraY}deg)`;
+          }
+
+          function ensureAudio() {
+            if (!audioCtx) {
+              const AudioContext = window.AudioContext || window.webkitAudioContext;
+              if (AudioContext) audioCtx = new AudioContext();
+            }
+            if (audioCtx && audioCtx.state === "suspended") {
+              audioCtx.resume();
+            }
+          }
+
+          function playClack(delaySec, pitch = 650, gainLevel = 0.25) {
+            if (!soundEnabled) return;
+            ensureAudio();
+            if (!audioCtx) return;
+
+            const t = audioCtx.currentTime + delaySec;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = "triangle";
+            osc.frequency.setValueAtTime(pitch + Math.random() * 240, t);
+            osc.frequency.exponentialRampToValueAtTime(140, t + 0.055);
+
+            gain.gain.setValueAtTime(gainLevel, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(t);
+            osc.stop(t + 0.065);
+          }
+
+          function playRollSequence() {
+            const offsets = [0.02, 0.09, 0.17, 0.26, 0.36, 0.48, 0.61, 0.75, 0.90, 1.04];
+            offsets.forEach((sec, idx) => {
+              const vol = Math.max(0.08, 0.28 - idx * 0.018);
+              playClack(sec, 580 + idx * 25, vol);
+            });
+          }
+
+          function playResultChime() {
+            if (!soundEnabled || !audioCtx) return;
+            const t = audioCtx.currentTime;
+            [523.25, 659.25, 783.99].forEach((freq, i) => {
+              const osc = audioCtx.createOscillator();
+              const gain = audioCtx.createGain();
+              osc.type = "sine";
+              osc.frequency.setValueAtTime(freq, t + i * 0.06);
+              gain.gain.setValueAtTime(0.14, t + i * 0.06);
+              gain.gain.exponentialRampToValueAtTime(0.001, t + i * 0.06 + 0.25);
+              osc.connect(gain);
+              gain.connect(audioCtx.destination);
+              osc.start(t + i * 0.06);
+              osc.stop(t + i * 0.06 + 0.26);
+            });
+          }
+
+          document.getElementById("soundToggle").addEventListener("click", function() {
+            soundEnabled = !soundEnabled;
+            this.textContent = soundEnabled ? "🔊 Âm thanh: BẬT" : "🔇 Âm thanh: TẮT";
+            if (soundEnabled) playClack(0, 720, 0.2);
+          });
+
+          document.getElementById("rollBtn").addEventListener("click", async function() {
+            const btn = this;
+            btn.disabled = true;
+            btn.textContent = "ĐANG LẮC...";
+            ensureAudio();
+            playRollSequence();
+
+            [0, 1, 2].forEach(i => document.getElementById("wrap-" + i).classList.add("rolling"));
+
+            try {
+              const res = await fetch("/api/roll", { method: "POST" });
+              const data = await res.json();
+              if (!data.ok) throw new Error("Roll failed");
+
+              setCubeFace(0, data.d1, true);
+              setCubeFace(1, data.d2, true);
+              setCubeFace(2, data.d3, true);
+
+              setTimeout(() => {
+                [0, 1, 2].forEach(i => document.getElementById("wrap-" + i).classList.remove("rolling"));
+                document.getElementById("totalScore").textContent = data.total;
+                playResultChime();
+
+                const emptyRow = document.getElementById("emptyRow");
+                if (emptyRow) emptyRow.remove();
+                const tbody = document.getElementById("historyBody");
+                const tr = document.createElement("tr");
+                tr.innerHTML = `<td>#${data.id}</td><td><b>${data.d1} - ${data.d2} - ${data.d3}</b></td><td><b style="color:#fbbf24;">${data.total}</b></td><td>${data.created_at}</td>`;
+                tbody.prepend(tr);
+
+                btn.disabled = false;
+                btn.textContent = "🎲 TUNG XÚC XẮC";
+              }, 1180);
+            } catch (err) {
+              alert("Lỗi kết nối khi tung xúc xắc, vui lòng thử lại!");
+              btn.disabled = false;
+              btn.textContent = "🎲 TUNG XÚC XẮC";
+            }
+          });
+
+          buildDiceStage();
+        </script>
         """,
-        d_vals=d_vals,
+        init_vals=init_vals,
         total_val=total_val,
         history=history,
     )
@@ -401,15 +725,15 @@ def admin():
     body = render_template_string(
         """
         <div class="card">
-          <h2>Danh sach tai khoan da luu ({{ users|length }})</h2>
+          <h2 style="margin-bottom:12px;">Danh sách tài khoản đã lưu ({{ users|length }})</h2>
           <table>
-            <thead><tr><th>ID</th><th>Tai khoan (Gmail)</th><th>Xac thuc</th><th>So lan tung</th><th>Ngay tao</th></tr></thead>
+            <thead><tr><th>ID</th><th>Tài khoản (Gmail)</th><th>Xác thực</th><th>Số lần tung</th><th>Ngày tạo</th></tr></thead>
             <tbody>
               {% for item in user_rows %}
                 <tr>
                   <td>{{ item.u.id }}</td>
                   <td><b>{{ item.u.email }}</b></td>
-                  <td>{{ 'Da xac thuc' if item.u.is_verified else 'Chua OTP' }}</td>
+                  <td>{{ 'Đã xác thực' if item.u.is_verified else 'Chưa OTP' }}</td>
                   <td>{{ item.cnt }}</td>
                   <td>{{ item.u.created_at }}</td>
                 </tr>
@@ -419,16 +743,16 @@ def admin():
         </div>
 
         <div class="card">
-          <h2>Lich su tung xuc xac toan he thong (50 luot gan nhat)</h2>
+          <h2 style="margin-bottom:12px;">Lịch sử tung xúc xắc toàn hệ thống (50 lượt gần nhất)</h2>
           <table>
-            <thead><tr><th>#</th><th>Tai khoan</th><th>3 quan</th><th>Tong</th><th>Thoi gian</th></tr></thead>
+            <thead><tr><th>Phiên</th><th>Tài khoản</th><th>3 quân</th><th>Tổng</th><th>Thời gian</th></tr></thead>
             <tbody>
               {% for r in rolls %}
                 <tr>
                   <td>#{{ r.id }}</td>
                   <td>{{ r.user.email }}</td>
                   <td><b>{{ r.d1 }} - {{ r.d2 }} - {{ r.d3 }}</b></td>
-                  <td>{{ r.total }}</td>
+                  <td><b style="color:#fbbf24;">{{ r.total }}</b></td>
                   <td>{{ r.created_at }}</td>
                 </tr>
               {% endfor %}
